@@ -1,0 +1,179 @@
+# Reglas de estilo de APIs del banco, ejecutadas por Spectral en cada pull request.
+# Convierten la guía de estilo (governance/style-guide.md) en comprobaciones automáticas.
+extends:
+  - spectral:oas
+
+rules:
+  # --- Rutas y nombres -------------------------------------------------------
+  bank-path-version-prefix:
+    description: Toda ruta empieza por la versión mayor, por ejemplo /v1/.
+    severity: error
+    given: $.paths.*~
+    then:
+      function: pattern
+      functionOptions:
+        match: '^/v[0-9]+/'
+
+  bank-path-kebab-case:
+    description: Los segmentos fijos de la ruta van en minúsculas y kebab-case; los parámetros en camelCase.
+    severity: error
+    given: $.paths.*~
+    then:
+      function: pattern
+      functionOptions:
+        match: '^(/v[0-9]+)(/([a-z0-9]+(-[a-z0-9]+)*|\{[a-z][A-Za-z0-9]*\}))+$'
+
+  bank-path-no-verbs:
+    description: Las rutas modelan recursos con sustantivos; la acción la expresa el método HTTP.
+    severity: error
+    given: $.paths.*~
+    then:
+      function: pattern
+      functionOptions:
+        notMatch: '/(get|create|delete|update|list|fetch|add|remove)[A-Za-z-]*(/|$)'
+
+  # --- Documentación del contrato -------------------------------------------
+  bank-operation-description:
+    description: Toda operación tiene descripción.
+    severity: error
+    given: $.paths[*][get,post,put,patch,delete]
+    then:
+      field: description
+      function: truthy
+
+  bank-operation-tags-single:
+    description: Cada operación pertenece a una etiqueta para agrupar la documentación.
+    severity: error
+    given: $.paths[*][get,post,put,patch,delete]
+    then:
+      field: tags
+      function: length
+      functionOptions:
+        min: 1
+
+  bank-schema-property-description:
+    description: Las propiedades de los esquemas tienen descripción (la referencia a otro esquema ya la hereda).
+    severity: warn
+    given: $.components.schemas[*].properties[?(@.type && !@.$ref)]
+    then:
+      field: description
+      function: truthy
+
+  # --- Errores ---------------------------------------------------------------
+  bank-errors-problem-json:
+    description: Los errores 4xx y 5xx usan application/problem+json (RFC 9457).
+    severity: error
+    given: $.paths[*][*].responses[?(@property >= 400 && @property < 600)].content
+    then:
+      function: schema
+      functionOptions:
+        schema:
+          type: object
+          required: [application/problem+json]
+
+  bank-429-retry-after:
+    description: La respuesta 429 documenta la cabecera Retry-After.
+    severity: warn
+    given: $.paths[*][*].responses['429']
+    then:
+      field: headers.Retry-After
+      function: truthy
+
+  # --- Seguridad -------------------------------------------------------------
+  bank-global-security:
+    description: El contrato declara seguridad global; ninguna operación queda sin protección.
+    severity: error
+    given: $
+    then:
+      field: security
+      function: truthy
+
+  bank-operation-scopes:
+    description: Cada operación declara los scopes OAuth 2.0 que exige.
+    severity: error
+    given: $.paths[*][get,post,put,patch,delete]
+    then:
+      field: security
+      function: truthy
+
+  # --- Colecciones y operaciones críticas -----------------------------------
+  bank-list-operations-paginated:
+    description: Las operaciones de listado declaran los parámetros cursor y limit.
+    severity: error
+    given: $.paths[*][?(@property === 'get' && @.operationId && @.operationId.match(/^list/))]
+    then:
+      - field: parameters
+        function: truthy
+      - field: parameters
+        function: schema
+        functionOptions:
+          schema:
+            type: array
+            allOf:
+              - contains:
+                  type: object
+                  properties:
+                    name:
+                      const: cursor
+                  required: [name]
+              - contains:
+                  type: object
+                  properties:
+                    name:
+                      const: limit
+                  required: [name]
+
+  bank-post-idempotency-key:
+    description: Los POST declaran la cabecera Idempotency-Key para poder reintentarse sin duplicar efectos.
+    severity: error
+    given: $.paths[*].post
+    then:
+      - field: parameters
+        function: truthy
+      - field: parameters
+        function: schema
+        functionOptions:
+          schema:
+            type: array
+            contains:
+              type: object
+              properties:
+                name:
+                  const: Idempotency-Key
+                in:
+                  const: header
+              required: [name, in]
+
+  bank-collection-max-items:
+    description: Los arrays de las respuestas declaran maxItems para acotar el tamaño.
+    severity: warn
+    given: $.components.schemas[*].properties[?(@.type == 'array')]
+    then:
+      field: maxItems
+      function: truthy
+
+  # --- Ciclo de vida ---------------------------------------------------------
+  bank-deprecated-needs-sunset:
+    description: Una operación obsoleta debe indicar la fecha de retirada en x-sunset.
+    severity: error
+    given: $.paths[*][?(@.deprecated == true)]
+    then:
+      field: x-sunset
+      function: truthy
+
+  bank-info-version-semver:
+    description: info.version sigue versionado semántico (mayor.menor.parche).
+    severity: error
+    given: $.info.version
+    then:
+      function: pattern
+      functionOptions:
+        match: '^[0-9]+\.[0-9]+\.[0-9]+$'
+
+  bank-info-contact:
+    description: Todo contrato identifica a su equipo propietario.
+    severity: error
+    given: $.info
+    then:
+      field: contact.email
+      function: truthy

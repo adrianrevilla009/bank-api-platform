@@ -1,0 +1,49 @@
+# Políticas de admisión: el clúster rechaza los despliegues que incumplen las reglas de la casa.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata: { name: require-signed-images }
+spec:
+  validationFailureAction: Enforce
+  webhookTimeoutSeconds: 30
+  rules:
+    - name: verify-cosign-signature
+      match: { any: [{ resources: { kinds: [Pod], namespaces: [bank] } }] }
+      verifyImages:
+        - imageReferences: ["ghcr.io/bank/*"]
+          attestors:
+            - entries:
+                - keyless:
+                    issuer: https://token.actions.githubusercontent.com
+                    subject: "https://github.com/adrianrevilla009/bank-api-platform/.github/workflows/*"
+---
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata: { name: pod-security-baseline }
+spec:
+  validationFailureAction: Enforce
+  rules:
+    - name: no-root-no-privilege-escalation
+      match: { any: [{ resources: { kinds: [Pod], namespaces: [bank] } }] }
+      validate:
+        message: "Los contenedores deben ejecutarse sin root y sin escalado de privilegios."
+        pattern:
+          spec:
+            securityContext: { runAsNonRoot: true }
+            containers:
+              - securityContext: { allowPrivilegeEscalation: false }
+    - name: require-resource-limits
+      match: { any: [{ resources: { kinds: [Pod], namespaces: [bank] } }] }
+      validate:
+        message: "Todos los contenedores deben declarar límite de memoria."
+        pattern:
+          spec:
+            containers:
+              - resources: { limits: { memory: "?*" } }
+    - name: disallow-latest-tag
+      match: { any: [{ resources: { kinds: [Pod], namespaces: [bank] } }] }
+      validate:
+        message: "No se permite la etiqueta :latest."
+        pattern:
+          spec:
+            containers:
+              - image: "!*:latest"

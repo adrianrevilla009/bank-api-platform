@@ -1,0 +1,30 @@
+# Escalado por EVENTOS: más réplicas cuando crece el retraso (lag) del consumidor, en vez de mirar la CPU.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata: { name: accounts-service-kafka, namespace: bank }
+spec:
+  scaleTargetRef: { name: accounts-service }
+  minReplicaCount: 2
+  maxReplicaCount: 12     # no más que particiones del topic (un consumidor por partición como máximo)
+  triggers:
+    - type: kafka
+      metadata:
+        bootstrapServers: kafka.kafka:9092
+        consumerGroup: accounts-service
+        topic: bank.payment.events
+        lagThreshold: "100"
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata: { name: notification-service-rabbit, namespace: bank }
+spec:
+  scaleTargetRef: { name: notification-service }
+  minReplicaCount: 1
+  maxReplicaCount: 10
+  triggers:
+    - type: rabbitmq
+      metadata:
+        queueName: notifications.email
+        mode: QueueLength
+        value: "50"
+      authenticationRef: { name: rabbitmq-trigger-auth }

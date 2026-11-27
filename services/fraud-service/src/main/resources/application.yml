@@ -1,0 +1,19 @@
+spring:
+  application:
+    name: fraud-service
+
+grpc:
+  server:
+    port: 9090
+
+server:
+  port: 8084
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  tracing:
+    sampling:
+      probability: 1.0

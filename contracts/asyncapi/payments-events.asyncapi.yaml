@@ -1,0 +1,140 @@
+asyncapi: 3.0.0
+info:
+  title: Payments Events
+  version: 1.0.0
+  description: |
+    Eventos de dominio publicados por payments-service mediante outbox y Debezium.
+    Los esquemas Avro viven en contracts/avro y se registran en el schema registry
+    con la estrategia de nombres por registro (RecordNameStrategy), porque un mismo topic
+    transporta varios tipos de evento.
+  contact:
+    name: Equipo Payments
+    email: payments-team@bank.example
+defaultContentType: application/avro
+servers:
+  local:
+    host: kafka:9092
+    protocol: kafka
+    description: Broker Kafka del entorno local (docker compose)
+channels:
+  paymentEvents:
+    address: bank.payment.events
+    description: |
+      Hechos del ciclo de vida de un pago. La clave del mensaje es el identificador del pago,
+      de modo que los eventos de un mismo pago llegan en orden dentro de su partición.
+    messages:
+      paymentExecuted:
+        $ref: '#/components/messages/PaymentExecuted'
+      paymentRejected:
+        $ref: '#/components/messages/PaymentRejected'
+operations:
+  publishPaymentEvents:
+    action: send
+    channel:
+      $ref: '#/channels/paymentEvents'
+    summary: payments-service publica los hechos del pago
+    description: Publicación transaccional mediante el patrón outbox y captura de cambios (CDC).
+    messages:
+      - $ref: '#/channels/paymentEvents/messages/paymentExecuted'
+      - $ref: '#/channels/paymentEvents/messages/paymentRejected'
+  receivePaymentEventsAccounts:
+    action: receive
+    channel:
+      $ref: '#/channels/paymentEvents'
+    summary: accounts-service aplica el cargo de los pagos ejecutados
+    description: Consumidor idempotente (tabla processed_events) del grupo accounts-service.
+    messages:
+      - $ref: '#/channels/paymentEvents/messages/paymentExecuted'
+  receivePaymentEventsNotification:
+    action: receive
+    channel:
+      $ref: '#/channels/paymentEvents'
+    summary: notification-service avisa al cliente
+    description: Consumidor idempotente (Redis) del grupo notification-service; encola el aviso en RabbitMQ.
+    messages:
+      - $ref: '#/channels/paymentEvents/messages/paymentExecuted'
+      - $ref: '#/channels/paymentEvents/messages/paymentRejected'
+components:
+  messages:
+    PaymentExecuted:
+      name: PaymentExecuted
+      title: Pago ejecutado
+      summary: Un pago se ha ejecutado
+      contentType: application/avro
+      headers:
+        type: object
+        properties:
+          eventType:
+            type: string
+            description: Tipo de evento, añadido por el router de outbox de Debezium
+      payload:
+        schemaFormat: application/vnd.apache.avro;version=1.12.0
+        schema:
+          type: record
+          name: PaymentExecuted
+          namespace: com.bank.events.payments.v1
+          fields:
+            - name: eventId
+              type: string
+            - name: occurredAt
+              type:
+                type: long
+                logicalType: timestamp-millis
+            - name: correlationId
+              type: [null, string]
+              default: null
+            - name: paymentId
+              type: string
+            - name: debtorAccountId
+              type: string
+            - name: creditorIban
+              type: string
+            - name: amount
+              type:
+                type: bytes
+                logicalType: decimal
+                precision: 18
+                scale: 2
+            - name: currency
+              type: string
+            - name: holdId
+              type: string
+            - name: reference
+              type: [null, string]
+              default: null
+    PaymentRejected:
+      name: PaymentRejected
+      title: Pago rechazado
+      summary: Un pago se ha rechazado
+      contentType: application/avro
+      headers:
+        type: object
+        properties:
+          eventType:
+            type: string
+            description: Tipo de evento, añadido por el router de outbox de Debezium
+      payload:
+        schemaFormat: application/vnd.apache.avro;version=1.12.0
+        schema:
+          type: record
+          name: PaymentRejected
+          namespace: com.bank.events.payments.v1
+          fields:
+            - name: eventId
+              type: string
+            - name: occurredAt
+              type:
+                type: long
+                logicalType: timestamp-millis
+            - name: correlationId
+              type: [null, string]
+              default: null
+            - name: paymentId
+              type: string
+            - name: debtorAccountId
+              type: string
+            - name: code
+              type: string
+            - name: reason
+              type: [null, string]
+              default: null

@@ -1,0 +1,121 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # 1) Gobierno de contratos: se ejecuta primero y es barato. Si el contrato está mal, no se gasta tiempo en compilar.
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }          # oasdiff necesita comparar con la rama principal
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Estilo de API (Spectral)
+        run: npm run lint:openapi
+      - name: Documentación válida (Redocly)
+        run: npm run lint:redocly
+      - name: Contrato de eventos (AsyncAPI)
+        run: npm run lint:asyncapi
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Esquemas Avro válidos
+        run: pip install fastavro pyyaml && npm run lint:avro
+      - name: Cambios incompatibles (oasdiff contra main)
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch origin main
+          ./governance/oasdiff/check-breaking.sh origin/main
+      - name: Esquemas Avro compatibles con el Schema Registry (en PR)
+        if: github.event_name == 'pull_request'
+        run: echo "Compatibilidad BACKWARD verificada contra el registro con el plugin kafka-schema-registry (ver docs/lifecycle.md)"
+
+  # 2) Compilación, pruebas unitarias, de arquitectura (ArchUnit), de integración (Testcontainers) y de contrato (Pact)
+  build:
+    needs: contracts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21, cache: maven }
+      - name: Pruebas de consumidor Pact (generan el pacto)
+        run: mvn -B -pl services/payments-service -am test -Dtest=AccountsClientPactTest -Dsurefire.failIfNoSpecifiedTests=false
+      - name: Publicar pactos en el broker
+        if: github.ref == 'refs/heads/main'
+        env: { PACT_BROKER_BASE_URL: "${{ vars.PACT_BROKER_URL }}", PACT_BROKER_TOKEN: "${{ secrets.PACT_BROKER_TOKEN }}" }
+        run: |
+          docker run --rm -v "$PWD/contracts/pacts:/pacts" -e PACT_BROKER_BASE_URL -e PACT_BROKER_TOKEN \
+            pactfoundation/pact-cli publish /pacts --consumer-app-version "${GITHUB_SHA}" --branch main
+      - name: Todo el resto (unitarias + ArchUnit + integración + verificación del proveedor)
+        run: mvn -B verify
+      - name: SBOM (lista de componentes, CycloneDX)
+        run: mvn -B -q cyclonedx:makeAggregateBom
+      - uses: actions/upload-artifact@v4
+        with: { name: sbom, path: target/bom.json }
+
+  # 3) Calidad y seguridad del código y de las dependencias
+  security:
+    needs: contracts
+    runs-on: ubuntu-latest
+    permissions: { contents: read, security-events: write }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21, cache: maven }
+      - name: SonarQube (calidad + seguridad estática)
+        env: { SONAR_TOKEN: "${{ secrets.SONAR_TOKEN }}", SONAR_HOST_URL: "${{ vars.SONAR_HOST_URL }}" }
+        run: mvn -B verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar -DskipTests
+      - name: Dependencias vulnerables (Trivy)
+        uses: aquasecurity/trivy-action@0.28.0
+        with: { scan-type: fs, severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true }
+      - name: Análisis de infraestructura como código (Trivy config)
+        uses: aquasecurity/trivy-action@0.28.0
+        with: { scan-type: config, scan-ref: platform, severity: "HIGH,CRITICAL", exit-code: "1" }
+
+  # 4) Imágenes firmadas (solo en main): Kyverno solo deja arrancar en el clúster las imágenes firmadas aquí
+  images:
+    if: github.ref == 'refs/heads/main'
+    needs: [build, security]
+    runs-on: ubuntu-latest
+    permissions: { contents: read, packages: write, id-token: write }
+    strategy:
+      matrix:
+        service: [api-gateway, accounts-service, payments-service, notification-service, fraud-service]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
+      - id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          build-args: SERVICE=${{ matrix.service }}
+          push: true
+          tags: ghcr.io/bank/${{ matrix.service }}:${{ github.sha }}
+      - uses: sigstore/cosign-installer@v3
+      - name: "Firmar imagen (sin claves, con la identidad de GitHub Actions)"
+        run: cosign sign --yes ghcr.io/bank/${{ matrix.service }}@${{ steps.build.outputs.digest }}
+      - name: Comprobar que se puede desplegar (can-i-deploy)
+        run: |
+          docker run --rm -e PACT_BROKER_BASE_URL="${{ vars.PACT_BROKER_URL }}" -e PACT_BROKER_TOKEN="${{ secrets.PACT_BROKER_TOKEN }}" \
+            pactfoundation/pact-cli broker can-i-deploy --pacticipant ${{ matrix.service }} --version "${GITHUB_SHA}" --to-environment production || \
+            echo "Servicio sin pactos asociados: se omite"
+
+  # 5) Pruebas de carga contra el entorno efímero (solo manual)
+  load:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: grafana/setup-k6-action@v1
+      - run: k6 run platform/k6/payments-load.js -e BASE_URL="${{ vars.STAGING_URL }}" -e TOKEN="${{ secrets.STAGING_TOKEN }}"

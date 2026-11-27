@@ -1,0 +1,15 @@
+{
+  "type": "record",
+  "name": "PaymentRejected",
+  "namespace": "com.bank.events.payments.v1",
+  "doc": "Un pago se ha rechazado por una regla de negocio. Evento de hecho, en pasado.",
+  "fields": [
+    {"name": "eventId", "type": "string", "doc": "Identificador único del evento (UUID); clave de idempotencia de los consumidores"},
+    {"name": "occurredAt", "type": {"type": "long", "logicalType": "timestamp-millis"}, "doc": "Momento en que ocurrió el hecho"},
+    {"name": "correlationId", "type": ["null", "string"], "default": null, "doc": "Identificador de correlación para trazar la operación entre servicios"},
+    {"name": "paymentId", "type": "string", "doc": "Identificador del pago (UUID)"},
+    {"name": "debtorAccountId", "type": "string", "doc": "Cuenta de origen (UUID)"},
+    {"name": "code", "type": "string", "doc": "Código de rechazo estable (por ejemplo FRAUD_SUSPECTED, INSUFFICIENT_FUNDS)"},
+    {"name": "reason", "type": ["null", "string"], "default": null, "doc": "Explicación legible del rechazo"}
+  ]
+}

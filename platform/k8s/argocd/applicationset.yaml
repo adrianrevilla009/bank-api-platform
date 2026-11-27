@@ -1,0 +1,26 @@
+# GitOps: Argo CD sincroniza el clúster con este repositorio. Un cambio en Git ES el despliegue.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata: { name: bank-services, namespace: argocd }
+spec:
+  generators:
+    - list:
+        elements:
+          - { service: api-gateway }
+          - { service: accounts-service }
+          - { service: payments-service }
+          - { service: notification-service }
+          - { service: fraud-service }
+  template:
+    metadata: { name: "{{service}}" }
+    spec:
+      project: bank
+      source:
+        repoURL: https://github.com/adrianrevilla009/bank-api-platform.git
+        targetRevision: main
+        path: platform/k8s/helm/bank-service
+        helm: { valueFiles: ["values-{{service}}.yaml"] }
+      destination: { server: https://kubernetes.default.svc, namespace: bank }
+      syncPolicy:
+        automated: { prune: true, selfHeal: true }   # si alguien cambia algo a mano, Argo lo revierte
+        syncOptions: [CreateNamespace=true]

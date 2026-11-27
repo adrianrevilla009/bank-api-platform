@@ -1,0 +1,27 @@
+# Resiliencia a nivel de malla (complementa a Resilience4j de la aplicación) y despliegue progresivo.
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata: { name: accounts-service, namespace: bank }
+spec:
+  host: accounts-service
+  trafficPolicy:
+    connectionPool: { http: { http1MaxPendingRequests: 100, maxRequestsPerConnection: 50 } }
+    outlierDetection:          # expulsa temporalmente las réplicas que devuelven errores 5xx
+      consecutive5xxErrors: 5
+      interval: 10s
+      baseEjectionTime: 30s
+  subsets:
+    - { name: stable, labels: { version: "1.0.0" } }
+    - { name: canary, labels: { version: "1.1.0" } }
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata: { name: accounts-service, namespace: bank }
+spec:
+  hosts: [accounts-service]
+  http:
+    - route:                   # canario: el 10 % del tráfico a la versión nueva
+        - { destination: { host: accounts-service, subset: stable }, weight: 90 }
+        - { destination: { host: accounts-service, subset: canary }, weight: 10 }
+      timeout: 3s
+      retries: { attempts: 2, perTryTimeout: 1s, retryOn: "connect-failure,refused-stream,503" }

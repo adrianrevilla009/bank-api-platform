@@ -1,0 +1,63 @@
+spring:
+  application:
+    name: api-gateway
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: 6379
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${OIDC_ISSUER:http://localhost:8180/realms/bank}
+          # En contenedores el emisor (localhost) no es alcanzable: las claves se descargan por la red interna.
+          jwk-set-uri: ${OIDC_JWKS_URI:}
+  cloud:
+    gateway:
+      default-filters:
+        - name: RequestRateLimiter
+          args:
+            key-resolver: "#{@principalKeyResolver}"
+            redis-rate-limiter.replenishRate: 20
+            redis-rate-limiter.burstCapacity: 40
+            redis-rate-limiter.requestedTokens: 1
+            deny-empty-key: false
+        - name: CircuitBreaker
+          args:
+            name: backend
+            fallbackUri: forward:/fallback
+      routes:
+        - id: accounts
+          uri: ${ACCOUNTS_URL:http://localhost:8081}
+          predicates:
+            - Path=/v1/accounts/**
+        - id: payments
+          uri: ${PAYMENTS_URL:http://localhost:8082}
+          predicates:
+            - Path=/v1/payments/**
+      httpclient:
+        connect-timeout: 1000
+        response-timeout: 5s
+
+server:
+  port: 8080
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  tracing:
+    sampling:
+      probability: 1.0
+  otlp:
+    tracing:
+      endpoint: ${OTLP_ENDPOINT:http://localhost:4318/v1/traces}
+  metrics:
+    tags:
+      application: api-gateway

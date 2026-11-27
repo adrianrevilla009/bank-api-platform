@@ -1,0 +1,6 @@
+# mTLS obligatorio entre todos los servicios del namespace: ningún tráfico en claro dentro del clúster.
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata: { name: default, namespace: bank }
+spec:
+  mtls: { mode: STRICT }

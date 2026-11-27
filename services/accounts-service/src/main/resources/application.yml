@@ -1,0 +1,64 @@
+spring:
+  application:
+    name: accounts-service
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/accounts}
+    username: ${DB_USER:accounts}
+    password: ${DB_PASSWORD:accounts}
+  jpa:
+    hibernate:
+      ddl-auto: validate        # el esquema lo gobierna Flyway, nunca Hibernate
+    open-in-view: false
+  flyway:
+    enabled: true
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${OIDC_ISSUER:http://localhost:8180/realms/bank}
+          # En contenedores el emisor (localhost) no es alcanzable: las claves se descargan por la red interna.
+          jwk-set-uri: ${OIDC_JWKS_URI:}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+    consumer:
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      properties:
+        spring.deserializer.value.delegate.class: io.confluent.kafka.serializers.KafkaAvroDeserializer
+        schema.registry.url: ${SCHEMA_REGISTRY_URL:http://localhost:8085}
+        specific.avro.reader: true
+        avro.use.logical.type.converters: true
+        value.subject.name.strategy: io.confluent.kafka.serializers.subject.RecordNameStrategy
+    listener:
+      ack-mode: record
+    properties:
+      schema.registry.url: ${SCHEMA_REGISTRY_URL:http://localhost:8085}
+
+server:
+  port: 8081
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  tracing:
+    sampling:
+      probability: 1.0
+  otlp:
+    tracing:
+      endpoint: ${OTLP_ENDPOINT:http://localhost:4318/v1/traces}
+  metrics:
+    tags:
+      application: accounts-service
+
+logging:
+  pattern:
+    correlation: "[%X{traceId:-},%X{spanId:-},%X{correlationId:-}] "

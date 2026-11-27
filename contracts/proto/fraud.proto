@@ -1,0 +1,32 @@
+syntax = "proto3";
+
+package bank.fraud.v1;
+
+option java_multiple_files = true;
+option java_package = "com.bank.fraud.v1";
+option java_outer_classname = "FraudProto";
+
+// Contrato gRPC interno entre payments-service y fraud-service.
+// Evolución: solo se añaden campos con número nuevo; nunca se reutilizan ni se cambian de tipo.
+service FraudService {
+  rpc CheckPayment(CheckPaymentRequest) returns (CheckPaymentResponse);
+}
+
+message CheckPaymentRequest {
+  string payment_id = 1;
+  string debtor_account_id = 2;
+  string creditor_iban = 3;
+  string amount = 4;
+  string currency = 5;
+}
+
+message CheckPaymentResponse {
+  Decision decision = 1;
+  string reason = 2;
+}
+
+enum Decision {
+  DECISION_UNSPECIFIED = 0;
+  DECISION_APPROVE = 1;
+  DECISION_REJECT = 2;
+}

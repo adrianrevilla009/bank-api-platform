@@ -1,0 +1,97 @@
+spring:
+  application:
+    name: payments-service
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/payments}
+    username: ${DB_USER:payments}
+    password: ${DB_PASSWORD:payments}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${OIDC_ISSUER:http://localhost:8180/realms/bank}
+          # En contenedores el emisor (localhost) no es alcanzable: las claves se descargan por la red interna.
+          jwk-set-uri: ${OIDC_JWKS_URI:}
+      client:
+        registration:
+          payments-service:
+            provider: keycloak
+            client-id: payments-service
+            client-secret: ${PAYMENTS_CLIENT_SECRET:payments-secret}
+            authorization-grant-type: client_credentials
+            scope: accounts:holds
+        provider:
+          keycloak:
+            token-uri: ${OIDC_TOKEN_URI:http://localhost:8180/realms/bank/protocol/openid-connect/token}
+
+bank:
+  schema-registry-url: ${SCHEMA_REGISTRY_URL:http://localhost:8085}
+  accounts:
+    url: ${ACCOUNTS_URL:http://localhost:8081}
+
+grpc:
+  client:
+    fraud:
+      address: ${FRAUD_ADDRESS:static://localhost:9090}
+      negotiation-type: plaintext   # el cifrado entre servicios lo aporta la malla (mTLS con Istio)
+
+resilience4j:
+  circuitbreaker:
+    instances:
+      accounts: &cb
+        sliding-window-size: 20
+        minimum-number-of-calls: 10
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 10s
+        permitted-number-of-calls-in-half-open-state: 3
+        ignore-exceptions:
+          - com.bank.payments.client.AccountNotAccessibleException
+          - com.bank.payments.client.InsufficientFundsException
+      fraud: *cb
+  retry:
+    instances:
+      accounts: &retry
+        max-attempts: 3
+        wait-duration: 200ms
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
+        ignore-exceptions:
+          - com.bank.payments.client.AccountNotAccessibleException
+          - com.bank.payments.client.InsufficientFundsException
+      fraud: *retry
+  bulkhead:
+    instances:
+      accounts:
+        max-concurrent-calls: 25      # límite de llamadas simultáneas a accounts: aísla el fallo
+        max-wait-duration: 0
+
+server:
+  port: 8082
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  tracing:
+    sampling:
+      probability: 1.0
+  otlp:
+    tracing:
+      endpoint: ${OTLP_ENDPOINT:http://localhost:4318/v1/traces}
+  metrics:
+    tags:
+      application: payments-service
+
+logging:
+  pattern:
+    correlation: "[%X{traceId:-},%X{spanId:-},%X{correlationId:-}] "

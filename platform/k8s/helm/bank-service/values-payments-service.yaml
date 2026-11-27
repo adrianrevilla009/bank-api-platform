@@ -1,0 +1,11 @@
+name: payments-service
+image: { repository: ghcr.io/bank/payments-service, tag: "1.0.0" }
+port: 8082
+
+env:
+  ACCOUNTS_URL: http://accounts-service:8081
+  FRAUD_ADDRESS: static://fraud-service:9090
+  SCHEMA_REGISTRY_URL: http://schema-registry.kafka:8081
+  OIDC_ISSUER: https://auth.bank.example/realms/bank
+  OIDC_TOKEN_URI: https://auth.bank.example/realms/bank/protocol/openid-connect/token
+  OTLP_ENDPOINT: http://otel-collector.observability:4318/v1/traces

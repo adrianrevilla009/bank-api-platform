@@ -1,0 +1,19 @@
+# Valores por defecto; cada servicio los sobreescribe en values-<servicio>.yaml
+name: service
+image:
+  repository: ghcr.io/bank/service
+  tag: latest
+replicaCount: 2
+port: 8080
+grpcPort: null            # solo fraud-service
+env: {}
+resources:
+  requests: { cpu: 200m, memory: 384Mi }
+  limits: { memory: 768Mi }
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 8
+  cpuUtilization: 70
+istio:
+  enabled: true

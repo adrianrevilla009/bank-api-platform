@@ -1,0 +1,34 @@
+# Cilium (eBPF): segmentación de red en capa 3/4/7. Complementa a la autorización de Istio (capa de identidad).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: { name: default-deny-ingress, namespace: bank }
+spec:
+  endpointSelector: {}
+  ingress: [{ fromEndpoints: [{}] }]   # solo tráfico dentro del namespace
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: { name: fraud-grpc-only-from-payments, namespace: bank }
+spec:
+  endpointSelector: { matchLabels: { app: fraud-service } }
+  ingress:
+    - fromEndpoints: [{ matchLabels: { app: payments-service } }]
+      toPorts: [{ ports: [{ port: "9090", protocol: TCP }] }]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: { name: payments-egress, namespace: bank }
+spec:
+  endpointSelector: { matchLabels: { app: payments-service } }
+  egress:
+    - toEndpoints: [{ matchLabels: { app: accounts-service } }]
+      toPorts:
+        - ports: [{ port: "8081", protocol: TCP }]
+          rules:
+            http:   # capa 7: solo estas operaciones hacia accounts
+              - { method: GET, path: "/v1/accounts/.*" }
+              - { method: POST, path: "/v1/accounts/.*/holds" }
+              - { method: DELETE, path: "/v1/accounts/.*/holds/.*" }
+    - toEndpoints: [{ matchLabels: { app: fraud-service } }]
+    - toEndpoints: [{ matchLabels: { "k8s:io.kubernetes.pod.namespace": kube-system, "k8s-app": kube-dns } }]
+      toPorts: [{ ports: [{ port: "53", protocol: ANY }] }]

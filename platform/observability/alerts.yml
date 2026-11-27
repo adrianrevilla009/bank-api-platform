@@ -1,0 +1,30 @@
+# Alertas basadas en objetivos de nivel de servicio (SLO), no en "la CPU está alta".
+groups:
+  - name: payments-slo
+    rules:
+      - alert: PaymentsHighErrorRate
+        expr: |
+          sum(rate(http_server_requests_seconds_count{application="payments-service",status=~"5.."}[5m]))
+            / sum(rate(http_server_requests_seconds_count{application="payments-service"}[5m])) > 0.01
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: "Más del 1% de errores 5xx en payments-service durante 5 minutos"
+      - alert: PaymentsSlowP99
+        expr: histogram_quantile(0.99, sum by (le) (rate(http_server_requests_seconds_bucket{application="payments-service",uri="/v1/payments"}[5m]))) > 1.5
+        for: 10m
+        labels: { severity: ticket }
+        annotations:
+          summary: "p99 de POST /v1/payments por encima de 1,5 s"
+      - alert: CircuitBreakerOpen
+        expr: resilience4j_circuitbreaker_state{state="open"} == 1
+        for: 1m
+        labels: { severity: page }
+        annotations:
+          summary: "Circuito abierto hacia {{ $labels.name }}"
+      - alert: ConsumerLagHigh
+        expr: kafka_consumergroup_lag > 1000
+        for: 5m
+        labels: { severity: ticket }
+        annotations:
+          summary: "Retraso de consumo alto en {{ $labels.consumergroup }}"

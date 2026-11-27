@@ -1,0 +1,21 @@
+# Experimento de caos (Chaos Mesh): añadir 2 s de latencia a las llamadas hacia accounts-service.
+# Hipótesis: el circuit breaker se abre, payments responde 503 con Retry-After en <3 s y NO se pierde ningún pago ni se
+# duplica ninguna retención. Se comprueba en el panel "Estado de circuit breakers" y con la prueba de k6 en paralelo.
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata: { name: accounts-latency, namespace: bank }
+spec:
+  action: delay
+  mode: all
+  selector: { namespaces: [bank], labelSelectors: { app: accounts-service } }
+  delay: { latency: 2s, jitter: 200ms }
+  duration: 5m
+---
+# Matar un pod del antifraude: la llamada gRPC reintenta contra otra réplica; si no hay, el pago se rechaza (falla cerrado).
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata: { name: kill-fraud, namespace: bank }
+spec:
+  action: pod-kill
+  mode: one
+  selector: { namespaces: [bank], labelSelectors: { app: fraud-service } }

@@ -1,0 +1,18 @@
+{
+  "type": "record",
+  "name": "PaymentExecuted",
+  "namespace": "com.bank.events.payments.v1",
+  "doc": "Un pago se ha ejecutado y los fondos retenidos deben convertirse en cargo. Evento de hecho, en pasado.",
+  "fields": [
+    {"name": "eventId", "type": "string", "doc": "Identificador único del evento (UUID); clave de idempotencia de los consumidores"},
+    {"name": "occurredAt", "type": {"type": "long", "logicalType": "timestamp-millis"}, "doc": "Momento en que ocurrió el hecho"},
+    {"name": "correlationId", "type": ["null", "string"], "default": null, "doc": "Identificador de correlación para trazar la operación entre servicios"},
+    {"name": "paymentId", "type": "string", "doc": "Identificador del pago (UUID)"},
+    {"name": "debtorAccountId", "type": "string", "doc": "Cuenta de origen (UUID)"},
+    {"name": "creditorIban", "type": "string", "doc": "IBAN del beneficiario"},
+    {"name": "amount", "type": {"type": "bytes", "logicalType": "decimal", "precision": 18, "scale": 2}, "doc": "Importe del pago"},
+    {"name": "currency", "type": "string", "doc": "Divisa ISO 4217"},
+    {"name": "holdId", "type": "string", "doc": "Retención de fondos asociada (UUID)"},
+    {"name": "reference", "type": ["null", "string"], "default": null, "doc": "Concepto del pago"}
+  ]
+}

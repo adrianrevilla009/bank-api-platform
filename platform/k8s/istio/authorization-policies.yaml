@@ -1,0 +1,41 @@
+# Quién puede llamar a quién (identidad de la carga de trabajo, no dirección IP). Todo lo demás se deniega.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: deny-all, namespace: bank }
+spec: {}
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: fraud-only-from-payments, namespace: bank }
+spec:
+  selector: { matchLabels: { app: fraud-service } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["cluster.local/ns/bank/sa/payments-service"] } }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: accounts-from-gateway-and-payments, namespace: bank }
+spec:
+  selector: { matchLabels: { app: accounts-service } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["cluster.local/ns/bank/sa/api-gateway", "cluster.local/ns/bank/sa/payments-service"] } }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: payments-from-gateway, namespace: bank }
+spec:
+  selector: { matchLabels: { app: payments-service } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["cluster.local/ns/bank/sa/api-gateway"] } }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: gateway-from-ingress, namespace: bank }
+spec:
+  selector: { matchLabels: { app: api-gateway } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account"] } }]

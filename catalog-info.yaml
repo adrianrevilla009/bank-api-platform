@@ -1,0 +1,70 @@
+# Catálogo de Backstage: quién es el dueño de cada API, qué consume y dónde está su contrato.
+apiVersion: backstage.io/v1alpha1
+kind: System
+metadata: { name: bank-api-platform, description: Plataforma de pagos y cuentas }
+spec: { owner: group:enterprise-architecture }
+---
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: accounts-service
+  annotations: { github.com/project-slug: adrianrevilla009/bank-api-platform }
+spec:
+  type: service
+  lifecycle: production
+  owner: group:core-banking
+  system: bank-api-platform
+  providesApis: [accounts-api]
+  consumesApis: [payment-events]
+---
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata: { name: payments-service }
+spec:
+  type: service
+  lifecycle: production
+  owner: group:payments
+  system: bank-api-platform
+  providesApis: [payments-api, payment-events]
+  consumesApis: [accounts-api, fraud-grpc]
+  dependsOn: [component:accounts-service, component:fraud-service]
+---
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata: { name: fraud-service }
+spec: { type: service, lifecycle: production, owner: group:risk, system: bank-api-platform, providesApis: [fraud-grpc] }
+---
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata: { name: notification-service }
+spec: { type: service, lifecycle: production, owner: group:channels, system: bank-api-platform, consumesApis: [payment-events] }
+---
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata: { name: api-gateway }
+spec:
+  type: service
+  lifecycle: production
+  owner: group:enterprise-architecture
+  system: bank-api-platform
+  consumesApis: [accounts-api, payments-api]
+---
+apiVersion: backstage.io/v1alpha1
+kind: API
+metadata: { name: accounts-api }
+spec: { type: openapi, lifecycle: production, owner: group:core-banking, system: bank-api-platform, definition: { $text: ./contracts/openapi/accounts-api.v1.yaml } }
+---
+apiVersion: backstage.io/v1alpha1
+kind: API
+metadata: { name: payments-api }
+spec: { type: openapi, lifecycle: production, owner: group:payments, system: bank-api-platform, definition: { $text: ./contracts/openapi/payments-api.v1.yaml } }
+---
+apiVersion: backstage.io/v1alpha1
+kind: API
+metadata: { name: payment-events }
+spec: { type: asyncapi, lifecycle: production, owner: group:payments, system: bank-api-platform, definition: { $text: ./contracts/asyncapi/payments-events.asyncapi.yaml } }
+---
+apiVersion: backstage.io/v1alpha1
+kind: API
+metadata: { name: fraud-grpc }
+spec: { type: grpc, lifecycle: production, owner: group:risk, system: bank-api-platform, definition: { $text: ./contracts/proto/fraud.proto } }

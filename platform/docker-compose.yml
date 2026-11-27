@@ -1,0 +1,204 @@
+# Entorno local completo: docker compose -f platform/docker-compose.yml up --build
+# Puertos útiles: gateway 8080 · Keycloak 8180 · Schema Registry 8085 · RabbitMQ 15672 · Grafana 3000 · Prometheus 9090
+name: bank-api-platform
+
+x-service: &service
+  restart: unless-stopped
+  environment: &service-env
+    OIDC_ISSUER: http://localhost:8180/realms/bank
+    OIDC_JWKS_URI: http://keycloak:8080/realms/bank/protocol/openid-connect/certs
+    OTLP_ENDPOINT: http://otel-collector:4318/v1/traces
+    KAFKA_BOOTSTRAP: kafka:9092
+    SCHEMA_REGISTRY_URL: http://schema-registry:8081
+    LOGGING_STRUCTURED_FORMAT_CONSOLE: logstash   # logs en JSON para Loki
+
+services:
+  # ---------- Bases de datos ----------
+  postgres-accounts:
+    image: postgres:16-alpine
+    environment: { POSTGRES_DB: accounts, POSTGRES_USER: accounts, POSTGRES_PASSWORD: accounts }
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U accounts"], interval: 5s, retries: 10 }
+
+  postgres-payments:
+    image: postgres:16-alpine
+    # wal_level=logical es imprescindible para que Debezium lea los cambios (outbox) desde el WAL
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_wal_senders=4", "-c", "max_replication_slots=4"]
+    environment: { POSTGRES_DB: payments, POSTGRES_USER: payments, POSTGRES_PASSWORD: payments }
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U payments"], interval: 5s, retries: 10 }
+
+  redis:
+    image: redis:7-alpine
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 5s, retries: 10 }
+
+  # ---------- Mensajería ----------
+  kafka:
+    image: confluentinc/cp-kafka:7.9.0
+    environment:
+      CLUSTER_ID: "MkU3OEVBNTcwNTJENDM2Qk"          # modo KRaft: sin ZooKeeper
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,HOST://:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,HOST://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,HOST:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    ports: ["29092:29092"]
+    healthcheck: { test: ["CMD-SHELL", "kafka-topics --bootstrap-server localhost:9092 --list"], interval: 10s, retries: 12 }
+
+  schema-registry:
+    image: confluentinc/cp-schema-registry:7.9.0
+    depends_on: { kafka: { condition: service_healthy } }
+    environment:
+      SCHEMA_REGISTRY_HOST_NAME: schema-registry
+      SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: kafka:9092
+      SCHEMA_REGISTRY_LISTENERS: http://0.0.0.0:8081
+      # Compatibilidad por defecto: los esquemas solo pueden evolucionar sin romper a los consumidores existentes
+      SCHEMA_REGISTRY_SCHEMA_COMPATIBILITY_LEVEL: BACKWARD
+    ports: ["8085:8081"]
+
+  kafka-connect:
+    image: quay.io/debezium/connect:3.0.0.Final
+    depends_on: { kafka: { condition: service_healthy }, postgres-payments: { condition: service_healthy } }
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: connect
+      CONFIG_STORAGE_TOPIC: connect_configs
+      OFFSET_STORAGE_TOPIC: connect_offsets
+      STATUS_STORAGE_TOPIC: connect_statuses
+      CONFIG_STORAGE_REPLICATION_FACTOR: 1
+      OFFSET_STORAGE_REPLICATION_FACTOR: 1
+      STATUS_STORAGE_REPLICATION_FACTOR: 1
+    ports: ["8083:8083"]
+
+  connector-init:
+    image: curlimages/curl:8.10.1
+    depends_on: [kafka-connect]
+    volumes: ["./debezium/outbox-connector.json:/connector.json:ro"]
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        until curl -sf http://kafka-connect:8083/connectors >/dev/null; do echo "esperando a Kafka Connect"; sleep 3; done
+        curl -sf -X PUT -H 'Content-Type: application/json' --data @/connector.json \
+          http://kafka-connect:8083/connectors/payments-outbox/config && echo "conector registrado"
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    environment: { RABBITMQ_DEFAULT_USER: bank, RABBITMQ_DEFAULT_PASS: bank }
+    ports: ["15672:15672"]
+    healthcheck: { test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"], interval: 10s, retries: 10 }
+
+  # ---------- Identidad ----------
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      KC_HOSTNAME: http://localhost:8180            # el "iss" de los tokens es siempre este
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"       # y los servicios pueden hablar con él por la red interna
+      KC_HTTP_ENABLED: "true"
+    volumes: ["./keycloak/bank-realm.json:/opt/keycloak/data/import/bank-realm.json:ro"]
+    ports: ["8180:8080"]
+
+  # ---------- Servicios ----------
+  fraud-service:
+    <<: *service
+    build: { context: .., args: { SERVICE: fraud-service } }
+    environment:
+      <<: *service-env
+      SERVER_PORT: 8084
+
+  accounts-service:
+    <<: *service
+    build: { context: .., args: { SERVICE: accounts-service } }
+    depends_on:
+      postgres-accounts: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+      keycloak: { condition: service_started }
+    environment:
+      <<: *service-env
+      DB_URL: jdbc:postgresql://postgres-accounts:5432/accounts
+      SERVER_PORT: 8081
+
+  payments-service:
+    <<: *service
+    build: { context: .., args: { SERVICE: payments-service } }
+    depends_on:
+      postgres-payments: { condition: service_healthy }
+      schema-registry: { condition: service_started }
+      fraud-service: { condition: service_started }
+      accounts-service: { condition: service_started }
+    environment:
+      <<: *service-env
+      DB_URL: jdbc:postgresql://postgres-payments:5432/payments
+      ACCOUNTS_URL: http://accounts-service:8081
+      FRAUD_ADDRESS: static://fraud-service:9090
+      OIDC_TOKEN_URI: http://keycloak:8080/realms/bank/protocol/openid-connect/token
+      PAYMENTS_CLIENT_SECRET: payments-secret
+      SERVER_PORT: 8082
+
+  notification-service:
+    <<: *service
+    build: { context: .., args: { SERVICE: notification-service } }
+    depends_on:
+      rabbitmq: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+    environment:
+      <<: *service-env
+      RABBIT_HOST: rabbitmq
+      REDIS_HOST: redis
+      SERVER_PORT: 8083
+
+  api-gateway:
+    <<: *service
+    build: { context: .., args: { SERVICE: api-gateway } }
+    depends_on: [redis, accounts-service, payments-service]
+    environment:
+      <<: *service-env
+      REDIS_HOST: redis
+      ACCOUNTS_URL: http://accounts-service:8081
+      PAYMENTS_URL: http://payments-service:8082
+    ports: ["8080:8080"]
+
+  # ---------- Observabilidad ----------
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.116.1
+    command: ["--config=/etc/otel.yaml"]
+    volumes: ["./observability/otel-collector.yaml:/etc/otel.yaml:ro"]
+
+  tempo:
+    image: grafana/tempo:2.6.1
+    command: ["-config.file=/etc/tempo.yaml"]
+    volumes: ["./observability/tempo.yaml:/etc/tempo.yaml:ro"]
+
+  loki:
+    image: grafana/loki:3.3.0
+    command: ["-config.file=/etc/loki/local-config.yaml"]
+
+  promtail:
+    image: grafana/promtail:3.3.0
+    command: ["-config.file=/etc/promtail.yaml"]
+    volumes:
+      - ./observability/promtail.yaml:/etc/promtail.yaml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+
+  prometheus:
+    image: prom/prometheus:v3.0.1
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports: ["9090:9090"]
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    environment: { GF_AUTH_ANONYMOUS_ENABLED: "true", GF_AUTH_ANONYMOUS_ORG_ROLE: Admin }
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["3000:3000"]

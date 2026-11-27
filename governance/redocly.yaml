@@ -1,0 +1,14 @@
+# Redocly CLI: validación adicional del contrato y generación de la documentación HTML.
+extends:
+  - recommended
+rules:
+  no-unused-components: error
+  operation-4xx-response: error
+  operation-operationId-unique: error
+  security-defined: error
+  tag-description: warn
+apis:
+  accounts@v1:
+    root: ../contracts/openapi/accounts-api.v1.yaml
+  payments@v1:
+    root: ../contracts/openapi/payments-api.v1.yaml

@@ -1,0 +1,18 @@
+apiVersion: networking.istio.io/v1
+kind: Gateway
+metadata: { name: bank-gateway, namespace: bank }
+spec:
+  selector: { istio: ingressgateway }
+  servers:
+    - port: { number: 443, name: https, protocol: HTTPS }
+      tls: { mode: SIMPLE, credentialName: api-bank-tls }
+      hosts: ["api.bank.example"]
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata: { name: api, namespace: bank }
+spec:
+  hosts: ["api.bank.example"]
+  gateways: [bank-gateway]
+  http:
+    - route: [{ destination: { host: api-gateway, port: { number: 8080 } } }]

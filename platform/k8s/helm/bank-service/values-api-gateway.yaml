@@ -1,0 +1,4 @@
+name: api-gateway
+image: { repository: ghcr.io/bank/api-gateway, tag: "1.0.0" }
+port: 8080
+

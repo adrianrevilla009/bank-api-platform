@@ -1,0 +1,19 @@
+{
+  "name": "bank-api-platform-governance",
+  "private": true,
+  "description": "Herramientas de gobierno de contratos del monorepo (lint, compatibilidad, documentación).",
+  "scripts": {
+    "lint:openapi": "spectral lint contracts/openapi/*.yaml --ruleset governance/spectral/ruleset.yaml --fail-severity=warn",
+    "lint:redocly": "redocly lint --config governance/redocly.yaml",
+    "lint:asyncapi": "asyncapi validate contracts/asyncapi/payments-events.asyncapi.yaml",
+    "lint:avro": "python3 governance/avro/validate_avro.py",
+    "lint": "npm run lint:openapi && npm run lint:redocly && npm run lint:asyncapi && npm run lint:avro",
+    "docs:build": "redocly build-docs contracts/openapi/accounts-api.v1.yaml -o docs/site/accounts-api.html && redocly build-docs contracts/openapi/payments-api.v1.yaml -o docs/site/payments-api.html",
+    "breaking": "bash governance/oasdiff/check-breaking.sh origin/main"
+  },
+  "devDependencies": {
+    "@asyncapi/cli": "^2.0.0",
+    "@redocly/cli": "^1.0.0",
+    "@stoplight/spectral-cli": "^6.0.0"
+  }
+}
